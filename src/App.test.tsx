@@ -1,0 +1,81 @@
+// @vitest-environment jsdom
+// UI tests: render the real <App/> and fake only the network (fetch).
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import App from "./App";
+
+type R = { status?: number; json: unknown };
+let routes: Record<string, (body: any) => R> = {}; let calls: { key: string; body: any }[] = [];
+const gen = (over = {}) => ({ classification: { domain: "Programming", task: "Learn", skill_level: "Beginner", goal: "g", preferred_output: [] as string[] }, needs_clarification: false, questions: [], assumptions: [], techniques: [{ name: "Role prompting", why: "w" }], sections: [{ label: "Role", why: "w" }], prompt: "You are a tutor.", ...over });
+
+beforeEach(() => {
+  cleanup(); calls = []; routes = {};
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: any) => {
+    const key = `${init?.method ?? "GET"} ${url}`; const body = init?.body ? JSON.parse(init.body) : undefined; calls.push({ key, body });
+    const r: R = routes[key] ? routes[key](body) : { status: 404, json: { error: "no route " + key } };
+    return { ok: (r.status ?? 200) < 400, status: r.status ?? 200, json: async () => r.json } as Response;
+  }));
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true });
+  routes["GET /api/auth/me"] = () => ({ status: 401, json: { error: "Please sign in." } });
+  window.scrollTo = vi.fn() as any; URL.createObjectURL = vi.fn(() => "blob:x"); URL.revokeObjectURL = vi.fn();
+});
+const signedIn = () => { routes["GET /api/auth/me"] = () => ({ json: { id: "1", name: "Ann", email: "a@x.com" } }); };
+const build = async (text = "Teach me Python") => {
+  fireEvent.change(screen.getByLabelText("Your goal"), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: /Build my prompt/ }));
+};
+const generated = async () => { signedIn(); routes["POST /api/generate"] = () => ({ json: gen() }); render(<App />); await screen.findByText(/Sign out/); await build(); return (await screen.findByLabelText("Generated prompt")) as HTMLTextAreaElement; };
+
+describe("App", () => {
+  it("asks signed-out users to sign in instead of calling the AI", async () => {
+    render(<App />); await build();
+    expect(await screen.findByText(/Sign in to use your library/)).toBeTruthy();
+    expect(calls.some(c => c.key === "POST /api/generate")).toBe(false);
+  });
+  it("generates a prompt and shows what was detected", async () => {
+    const box = await generated(); expect(box.value).toBe("You are a tutor."); expect(screen.getByText("Programming")).toBeTruthy();
+  });
+  it("asks a clarifying question, then continues with assumptions", async () => {
+    signedIn(); let n = 0;
+    routes["POST /api/generate"] = () => ({ json: n++ === 0 ? gen({ needs_clarification: true, questions: [{ question: "Level?", options: ["Beginner", "Advanced"] }], prompt: "" }) : gen() });
+    render(<App />); await screen.findByText(/Sign out/); await build("Teach me programming");
+    fireEvent.click(await screen.findByRole("button", { name: "Advanced" }));
+    await screen.findByLabelText("Generated prompt");
+    expect(calls.filter(c => c.key === "POST /api/generate").at(-1)!.body.skipClarification).toBe(true);
+  });
+  it("copies the prompt and confirms", async () => {
+    await generated(); fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText("Copied!")).toBeTruthy(); expect(navigator.clipboard.writeText).toHaveBeenCalledWith("You are a tutor.");
+  });
+  it("refines into a new version and can undo", async () => {
+    const box = await generated(); routes["POST /api/refine"] = () => ({ json: { prompt: "You are a friendly tutor.", change_summary: "Friendlier" } });
+    fireEvent.change(screen.getByLabelText("Refine"), { target: { value: "make it friendlier" } }); fireEvent.click(screen.getByRole("button", { name: "Refine" }));
+    await waitFor(() => expect(box.value).toBe("You are a friendly tutor.")); expect(screen.getByText("v2: Friendlier")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" })); expect(box.value).toBe("You are a tutor.");
+  });
+  it("shows a friendly error when the AI fails", async () => {
+    signedIn(); routes["POST /api/generate"] = () => ({ status: 502, json: { error: "AI returned malformed output. Please retry." } });
+    render(<App />); await screen.findByText(/Sign out/); await build();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/malformed/);
+  });
+  it("saves to the library", async () => {
+    await generated(); routes["POST /api/prompts"] = () => ({ json: { id: "p1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save to library" })); expect(await screen.findByText("Saved!")).toBeTruthy();
+    expect(calls.find(c => c.key === "POST /api/prompts")!.body.content).toBe("You are a tutor.");
+  });
+  it("fills the goal when you click a landing example", async () => {
+    render(<App />); fireEvent.click(await screen.findByRole("button", { name: "Debug code" }));
+    expect((screen.getByLabelText("Your goal") as HTMLTextAreaElement).value).toMatch(/debug my React/i);
+  });
+  it("sends advanced settings with the request", async () => {
+    signedIn(); routes["POST /api/generate"] = () => ({ json: gen() }); render(<App />); await screen.findByText(/Sign out/);
+    fireEvent.click(screen.getByLabelText("Advanced mode")); fireEvent.change(screen.getByPlaceholderText("audience"), { target: { value: "school students" } });
+    fireEvent.change(screen.getByLabelText("Interaction style"), { target: { value: "ask me questions before answering" } }); await build();
+    await screen.findByLabelText("Generated prompt"); const extras: string = calls.find(c => c.key === "POST /api/generate")!.body.extras;
+    expect(extras).toContain("audience: school students"); expect(extras).toContain("interaction: ask me questions before answering");
+  });
+  it("exports the prompt as a Markdown file", async () => {
+    await generated(); fireEvent.click(screen.getByRole("button", { name: "Export .md" }));
+    const blob = (URL.createObjectURL as any).mock.calls[0][0] as Blob; expect(await blob.text()).toContain("You are a tutor.");
+  });
+});
