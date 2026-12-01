@@ -10,11 +10,11 @@ Browser (React) -> Express API -> AI provider (Anthropic) and PostgreSQL. The br
    - `analyze.ts` (fast model): classification + extracted context + missing details. `decideClarification` (plain code) returns up to 2 questions. If needed, stop here and return them (no expensive call made).
    - `strategy.ts` (plain rules, no AI): picks techniques with reasons.
    - `build.ts` (main model): writes the prompt following those techniques.
-4. Each AI reply is parsed and checked against a Zod schema (`shared.ts parse`); bad output becomes a friendly 502.
+4. Each AI reply is parsed and checked against a Zod schema (`lib/shared.ts parse`); bad output becomes a friendly 502.
 5. The UI shows the prompt, detected niche/task, techniques and assumptions.
 
 ## AI modules
-Analyze, Strategy, Build, Evaluate (rubric; total computed in code), Refine, Explain, Test. All provider calls go through `ai.ts complete()` (timeout, error mapping, model from env).
+Analyze, Strategy, Build, Evaluate (rubric; total computed in code), Refine, Explain, Test. All provider calls go through `ai/provider.ts complete()` (timeout, error mapping, model from env).
 
 ## Data model
 `users` 1-N `prompts` 1-N `prompt_versions`; `prompts` 1-N `prompt_tests` (optionally linked to a version); `users` 1-N `prompt_templates` (user_id null = built-in). All foreign keys cascade on delete except test->version (set null). Index on prompts(user_id, updated_at); unique (prompt_id, version_number).
