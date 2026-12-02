@@ -13,6 +13,7 @@ type Gen = { classification: { domain: string; task: string; skill_level: string
   questions: { question: string; options: string[] }[]; assumptions: string[]; techniques: { name: string; why: string }[]; sections: { label: string; why: string }[]; prompt: string };
 type Evalr = { overall: number; criteria: { name: string; score: number; note: string }[]; strengths: string[]; weaknesses: string[]; missing: string[]; improvements: string[] };
 
+type ExplainResult = { items: { element: string; why: string; customize: string }[]; warnings: string[] };
 async function api<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch("/api/" + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const d = await r.json().catch(() => ({}));
@@ -24,34 +25,36 @@ const STARTERS = ["Teach me Python from zero", "Help me debug my React app", "Ex
 const btn = "rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50";
 const primary = btn + " bg-indigo-600 text-white hover:bg-indigo-500";
 const ghost = btn + " border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800";
+const chosen = btn + " border border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500";
 
 export default function App() {
   const [input, setInput] = useState(""); const [advanced, setAdvanced] = useState(false);
   const [adv, setAdv] = useState({ persona: "", audience: "", constraints: "", format: "", success_criteria: "", interaction: "" });
   const [res, setRes] = useState<Gen | null>(null); const [prompt, setPrompt] = useState(""); const [hist, setHist] = useState<string[]>([]);
   const [ev, setEv] = useState<Evalr | null>(null); const [ref, setRef] = useState(""); const [note, setNote] = useState("");
-  const [exp, setExp] = useState<{ element: string; why: string; customize: string }[] | null>(null);
+  const [exp, setExp] = useState<ExplainResult | null>(null);
   const [versions, setVersions] = useState<{ n: number; text: string; note: string }[]>([]);
   const [user, setUser] = useState<User | null>(null); const [tab, setTab] = useState<"generator" | "library" | "templates" | "history" | "settings">("generator");
   const [savedId, setSavedId] = useState<string | null>(null); const [showAuth, setShowAuth] = useState(false);
-  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [typed, setTyped] = useState<Record<string, string>>({}); const [picked, setPicked] = useState<Record<string, string>>({});
+  const [confirmed, setConfirmed] = useState(""); const [askFirst, setAskFirst] = useState(false);
   const [domain, setDomain] = useState(""); const [customDomain, setCustomDomain] = useState(""); const [saveMsg, setSaveMsg] = useState("");
   const [busy, setBusy] = useState("");
   useEffect(() => { req<User>("GET", "auth/me").then(setUser).catch(() => {}); }, []); // already signed in?
   const [err, setErr] = useState(""); const [copied, setCopied] = useState(false);
 
   const run = async (name: string, fn: () => Promise<void>) => { setBusy(name); setErr(""); try { await fn(); } catch (e) { const m = (e as Error).message; setErr(m); if (m === "Please sign in.") { setUser(null); setShowAuth(true); } } finally { setBusy(""); } };
-  const buildExtras = () => [domain ? `domain: ${domain === "Other" ? customDomain.trim() : domain}` : "", ...(advanced ? Object.entries(adv).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`) : [])]
+  const buildExtras = () => [domain ? `domain: ${domain === "Other" ? customDomain.trim() : domain}` : "", ...(advanced ? Object.entries(adv).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`) : []), ...(advanced && askFirst ? ["ask_clarifying_questions: yes"] : [])]
     .filter(l => l && !l.endsWith(": ")).join("\n");
   const regenerate = () => run("gen", async () => {
-    const r = await api<Gen>("generate", { input, extras: buildExtras(), skipClarification: true });
+    const r = await api<Gen>("generate", { input: input + confirmed, extras: buildExtras(), skipClarification: true });
     if (!r.prompt) throw new Error("No prompt was returned. Please retry.");
     setRes(r); edit(r.prompt); addVersion(r.prompt, "Regenerated"); setNote("Regenerated from your original request.");
   });
-  const generate = (text = input, skip = false) => run("gen", async () => {
+  const generate = (text = input, skip = false, answers = confirmed) => run("gen", async () => {
     if (!user) { setShowAuth(true); throw new Error("Please sign in to build prompts."); }
     const extras = buildExtras();
-    const r = await api<Gen>("generate", { input: text, extras, skipClarification: skip });
+    const r = await api<Gen>("generate", { input: text + answers, extras, skipClarification: skip });
     setRes(r); setPrompt(r.prompt); setHist([]); setEv(null); setNote(""); setExp(null); setSavedId(null); setVersions(r.prompt ? [{ n: 1, text: r.prompt, note: "Generated" }] : []);
   });
   const edit = (p: string) => { setHist(h => [...h, prompt]); setPrompt(p); setEv(null); };
@@ -85,12 +88,11 @@ export default function App() {
     const url = URL.createObjectURL(new Blob([body], { type: "text/plain" })); const a = document.createElement("a");
     a.href = url; a.download = `${name}.${ext}`; a.click(); URL.revokeObjectURL(url);
   };
-  const submitTyped = () => {
-    const t = input + res!.questions.filter(q => typed[q.question]?.trim()).map(q => `\n(${q.question} ${typed[q.question].trim()})`).join("");
-    setInput(t); setTyped({}); generate(t, true);
+  const submitAnswers = () => {
+    const a = res!.questions.map(q => ({ q: q.question, a: typed[q.question]?.trim() || picked[q.question] })).filter(x => x.a).map(x => `\n(${x.q} ${x.a})`).join("");
+    setConfirmed(a); setTyped({}); setPicked({}); generate(input, true, a); // the goal box is NOT changed; answers travel separately
   };
-  const answer = (q: string, o: string) => { const t = `${input}\n(${q} ${o})`; setInput(t); generate(t, true); };
-  const copy = async () => { try { await navigator.clipboard.writeText(prompt); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { setErr("Copy failed. Select the text and copy manually."); } };
+    const copy = async () => { try { await navigator.clipboard.writeText(prompt); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { setErr("Copy failed. Select the text and copy manually."); } };
 
   return (<div className="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
     <header className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4"><b className="text-lg">PromptCraft AI</b>
@@ -114,16 +116,17 @@ export default function App() {
           {domain === "Other" && <input aria-label="Your own niche" placeholder="Type your own niche" value={customDomain} onChange={e => setCustomDomain(e.target.value)} className="rounded-lg border border-zinc-300 bg-transparent p-1 text-xs dark:border-zinc-700" />}</div>
         <div className="flex flex-wrap gap-2">{STARTERS.map(s => <button key={s} className="rounded-full border border-zinc-300 px-3 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800" onClick={() => setInput(s)}>{s}</button>)}</div>
         {advanced && <div className="grid gap-2 sm:grid-cols-3">
-          <select aria-label="Interaction style" value={adv.interaction} onChange={e => setAdv({ ...adv, interaction: e.target.value })} className="rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700"><option value="">Interaction style: let PromptCraft decide</option><option value="teach step by step and wait for my reply">Teach step by step</option><option value="answer completely in one response">One complete answer</option><option value="ask me questions before answering">Ask me questions first</option></select>{(["persona", "audience", "constraints", "format", "success_criteria"] as const).map(k => <input key={k} placeholder={k.replace("_", " ")} value={adv[k]} onChange={e => setAdv({ ...adv, [k]: e.target.value })} className="rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700" />)}</div>}
-        <button className={primary} disabled={!!busy || input.trim().length < 3} onClick={() => generate()}>{busy === "gen" ? "Crafting your prompt..." : "Build my prompt"}</button>
+          <label className="flex items-center gap-2 text-sm sm:col-span-3"><input type="checkbox" checked={askFirst} onChange={e => setAskFirst(e.target.checked)} />Ask me clarifying questions before building the prompt</label>
+          <select aria-label="Interaction style" value={adv.interaction} onChange={e => setAdv({ ...adv, interaction: e.target.value })} className="rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700"><option value="">Prompt's interaction style: let PromptCraft decide</option><option value="teach step by step and wait for my reply">In the prompt: teach step by step</option><option value="answer completely in one response">In the prompt: one complete answer</option><option value="ask me questions before answering">In the prompt: AI asks me questions first</option></select>{(["persona", "audience", "constraints", "format", "success_criteria"] as const).map(k => <input key={k} placeholder={k.replace("_", " ")} value={adv[k]} onChange={e => setAdv({ ...adv, [k]: e.target.value })} className="rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700" />)}</div>}
+        <button className={primary} disabled={!!busy || input.trim().length < 3} onClick={() => { setConfirmed(""); setPicked({}); setTyped({}); generate(input, false, ""); }}>{busy === "gen" ? "Crafting your prompt..." : "Build my prompt"}</button>
       </section>
       {err && <div role="alert" className="rounded-lg border border-red-400 bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">{err}</div>}
       {showAuth && !user && <Auth onDone={u => { setUser(u); setShowAuth(false); setErr(""); }} />}
       {res?.needs_clarification && <section className="space-y-3 rounded-xl border border-zinc-300 p-4 dark:border-zinc-700"><b>A quick question first</b>
         {res.questions.map(q => <div key={q.question} className="space-y-2"><p className="text-sm">{q.question}</p>
-          {q.options.length > 0 && <div className="flex flex-wrap gap-2">{q.options.map(o => <button key={o} className={ghost} onClick={() => answer(q.question, o)}>{o}</button>)}</div>}
-          <textarea aria-label={"Answer: " + q.question} rows={2} placeholder={q.options.length ? "...or type your own answer" : "Type your answer (or paste text here)"} value={typed[q.question] ?? ""} onChange={e => setTyped({ ...typed, [q.question]: e.target.value })} className="w-full rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700" /></div>)}
-        <div className="flex items-center gap-4"><button className={primary} disabled={!!busy || !res.questions.some(q => typed[q.question]?.trim())} onClick={submitTyped}>Continue</button>
+          {q.options.length > 0 && <div className="flex flex-wrap gap-2">{q.options.map(o => <button key={o} aria-pressed={picked[q.question] === o} className={picked[q.question] === o ? chosen : ghost} onClick={() => { setPicked({ ...picked, [q.question]: picked[q.question] === o ? "" : o }); setTyped({ ...typed, [q.question]: "" }); }}>{o}</button>)}</div>}
+          <textarea aria-label={"Answer: " + q.question} rows={2} placeholder={q.options.length ? "...or type your own answer" : "Type your answer (or paste text here)"} value={typed[q.question] ?? ""} onChange={e => { setTyped({ ...typed, [q.question]: e.target.value }); if (e.target.value) setPicked({ ...picked, [q.question]: "" }); }} className="w-full rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700" /></div>)}
+        <div className="flex items-center gap-4"><button className={primary} disabled={!!busy || !res.questions.some(q => typed[q.question]?.trim() || picked[q.question])} onClick={submitAnswers}>Continue</button>
         <button className="text-sm underline" onClick={() => generate(input, true)}>Skip, use sensible assumptions</button></div></section>}
       {res && !res.needs_clarification && <section className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-3 lg:col-span-2">
@@ -134,7 +137,7 @@ export default function App() {
             <button className={ghost} disabled={!hist.length} onClick={() => { setPrompt(hist[hist.length - 1]); setHist(h => h.slice(0, -1)); setEv(null); }}>Undo</button>
             <button className={ghost} disabled={!!busy || input.trim().length < 3} onClick={regenerate}>{busy === "gen" ? "Regenerating..." : "Regenerate"}</button>
             <button className={ghost} disabled={!!busy} onClick={() => run("eval", async () => setEv(await api<Evalr>("evaluate", { prompt })))}>{busy === "eval" ? "Scoring..." : "Evaluate quality"}</button>
-            <button className={ghost} disabled={!!busy} onClick={() => run("exp", async () => setExp((await api<{ items: { element: string; why: string; customize: string }[] }>("explain", { prompt })).items))}>{busy === "exp" ? "Explaining..." : "Explain why it works"}</button>
+            <button className={ghost} disabled={!!busy} onClick={() => run("exp", async () => setExp(await api<ExplainResult>("explain", { prompt })))}>{busy === "exp" ? "Explaining..." : "Explain why it works"}</button>
             <button className={ghost} disabled={!!busy || !prompt} onClick={save}>{saveMsg || (savedId ? "Save changes" : "Save to library")}</button>
             <button className={ghost} disabled={!prompt} onClick={() => exportAs("md")}>Export .md</button>
             <button className={ghost} disabled={!prompt} onClick={() => exportAs("txt")}>Export .txt</button>
@@ -142,7 +145,7 @@ export default function App() {
           <div className="flex gap-2"><input aria-label="Refine" value={ref} onChange={e => setRef(e.target.value)} placeholder='Refine: "make it easier for a beginner", "add examples"...' className="flex-1 rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700" />
             <button className={ghost} disabled={!!busy || ref.trim().length < 2} onClick={() => run("ref", async () => { const r = await api<{ prompt: string; change_summary: string }>("refine", { prompt, instruction: ref }); edit(r.prompt); addVersion(r.prompt, r.change_summary); setNote(r.change_summary); setRef(""); })}>{busy === "ref" ? "Refining..." : "Refine"}</button></div>
           {note && <p className="text-sm text-zinc-600 dark:text-zinc-400">Changed: {note}</p>}
-          {exp && <div className="space-y-2 rounded-xl border border-zinc-300 p-3 text-sm dark:border-zinc-700"><b>Why this prompt is effective</b>{exp.map(x => <p key={x.element}><b>{x.element}:</b> {x.why} <i className="text-zinc-500">Customize: {x.customize}</i></p>)}</div>}
+          {exp && <div className="space-y-2 rounded-xl border border-zinc-300 p-3 text-sm dark:border-zinc-700"><b>Why this prompt is effective</b>{exp.warnings.length > 0 && <div className="rounded-lg bg-amber-100 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200"><b>Check these first:</b><ul className="list-disc pl-5">{exp.warnings.map(w => <li key={w}>{w}</li>)}</ul></div>}{exp.items.map(x => <p key={x.element}><b>{x.element}:</b> {x.why} <i className="text-zinc-500">Customize: {x.customize}</i></p>)}</div>}
           <Versions versions={versions} onRestore={edit} onSave={() => addVersion(prompt, "Manual edit")} canSave={!!prompt && !versions.some(v => v.text === prompt)} />
           <Playground key={savedId ?? "new"} savedId={savedId} prompt={prompt} versionN={versions.find(v => v.text === prompt)?.n} onRefine={refineWith} busy={!!busy} />
         </div>

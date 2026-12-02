@@ -35,13 +35,17 @@ describe("App", () => {
   it("generates a prompt and shows what was detected", async () => {
     const box = await generated(); expect(box.value).toBe("You are a tutor."); expect(screen.getByText("Beginner")).toBeTruthy(); expect(screen.getByText("Learn")).toBeTruthy();
   });
-  it("asks a clarifying question, then continues with assumptions", async () => {
+  it("highlights the chosen option, keeps the goal box clean, and continues on Continue", async () => {
     signedIn(); let n = 0;
     routes["POST /api/generate"] = () => ({ json: n++ === 0 ? gen({ needs_clarification: true, questions: [{ question: "Level?", options: ["Beginner", "Advanced"] }], prompt: "" }) : gen() });
     render(<App />); await screen.findByText(/Sign out/); await build("Teach me programming");
-    fireEvent.click(await screen.findByRole("button", { name: "Advanced" }));
-    await screen.findByLabelText("Generated prompt");
-    expect(calls.filter(c => c.key === "POST /api/generate").at(-1)!.body.skipClarification).toBe(true);
+    const opt = await screen.findByRole("button", { name: "Advanced" }); fireEvent.click(opt);
+    expect(opt.getAttribute("aria-pressed")).toBe("true");
+    expect((screen.getByLabelText("Your goal") as HTMLTextAreaElement).value).toBe("Teach me programming"); expect(n).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Continue" })); await screen.findByLabelText("Generated prompt");
+    const last = calls.filter(c => c.key === "POST /api/generate").at(-1)!.body;
+    expect(last.skipClarification).toBe(true); expect(last.input).toContain("Advanced");
+    expect((screen.getByLabelText("Your goal") as HTMLTextAreaElement).value).toBe("Teach me programming");
   });
   it("copies the prompt and confirms", async () => {
     await generated(); fireEvent.click(screen.getByRole("button", { name: "Copy" }));
@@ -108,5 +112,16 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue" })); await screen.findByLabelText("Generated prompt");
     const last = calls.filter(c => c.key === "POST /api/generate").at(-1)!.body;
     expect(last.input).toContain("My React chat app"); expect(last.skipClarification).toBe(true);
+  });
+  it("shows warnings about stray text before the explanation", async () => {
+    await generated(); routes["POST /api/explain"] = () => ({ json: { items: [{ element: "Role", why: "w", customize: "c" }], warnings: ['Stray word "hello" in SUCCESS CRITERIA'] } });
+    fireEvent.click(screen.getByRole("button", { name: "Explain why it works" }));
+    expect(await screen.findByText("Check these first:")).toBeTruthy(); expect(screen.getByText(/Stray word/)).toBeTruthy();
+  });
+  it("asks PromptCraft to ask clarifying questions when the advanced checkbox is on", async () => {
+    signedIn(); routes["POST /api/generate"] = () => ({ json: gen() }); render(<App />); await screen.findByText(/Sign out/);
+    fireEvent.click(screen.getByLabelText("Advanced mode")); fireEvent.click(screen.getByLabelText("Ask me clarifying questions before building the prompt")); await build();
+    await screen.findByLabelText("Generated prompt");
+    expect(calls.find(c => c.key === "POST /api/generate")!.body.extras).toContain("ask_clarifying_questions: yes");
   });
 });

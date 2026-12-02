@@ -10,7 +10,7 @@ const EvalSchema = z.object({ criteria: A(z.object({ name: S, score: z.coerce.nu
   strengths: L, weaknesses: L, missing: L, improvements: L });
 
 export async function evaluate(prompt: string) {
-  const sys = `Evaluate the prompt on exactly these criteria, in order: ${CRITERIA.join("; ")}. Score each 0=missing/unusable,1=weak,2=partial,3=good,4=excellent. Judge sufficiency for the task; never reward length; a short sufficient prompt can score 4. ${DATA_RULE} Schema: {"criteria":[{"name","score","note"}],"strengths":[],"weaknesses":[],"missing":[],"improvements":[]}`;
+  const sys = `Evaluate the prompt on exactly these criteria, in order: ${CRITERIA.join("; ")}. Score each 0=missing/unusable,1=weak,2=partial,3=good,4=excellent. Judge sufficiency for the task; never reward length; a short sufficient prompt can score 4. Penalize stray, unrelated, unclear or contradictory text and name it in weaknesses. ${DATA_RULE} Schema: {"criteria":[{"name","score","note"}],"strengths":[],"weaknesses":[],"missing":[],"improvements":[]}`;
   const r = await askJson(sys, `<prompt>${prompt}</prompt>`, EvalSchema, 2000);
   const overall = Math.round(r.criteria.reduce((a, c) => a + c.score, 0) / (4 * CRITERIA.length) * 100); // computed in code, not by the model
   return { ...r, overall };

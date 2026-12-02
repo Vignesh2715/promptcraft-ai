@@ -11,6 +11,7 @@ const mock = http.createServer((q, s) => { let b = ""; q.on("data", d => b += d)
   if (mode === "garbage") t = "this is not json";
   else if (sys.includes("Analyze the user")) t = JSON.stringify({ ...analysis, missing: mode === "missing" ? [{ question: "Level?", options: ["Beginner", "Advanced"], importance: "critical" }] : [] });
   else if (sys.includes("high-quality reusable")) { buildCalls++; t = JSON.stringify({ prompt: "You are a tutor. Teach {{topic}} step by step.", sections: [{ label: "Role", why: "x" }], assumptions: ["none"] }); }
+  else if (sys.includes("Explain, for a beginner")) t = JSON.stringify({ items: [{ element: "Role", why: "x", customize: "y" }], warnings: ["stray word hello"] });
   else if (sys.includes("Evaluate the prompt")) t = JSON.stringify({ criteria: CRITERIA.map(name => ({ name, score: 3, note: "ok" })), strengths: [], weaknesses: [], missing: [], improvements: [] });
   s.setHeader("content-type", "application/json"); s.end(JSON.stringify({ content: [{ type: "text", text: t }] })); }); });
 
@@ -96,5 +97,12 @@ describe("privacy", () => {
     expect((await call("GET", "auth/export", undefined, C)).json.prompts).toHaveLength(1);
     expect((await call("DELETE", "auth/me", undefined, C)).status).toBe(200);
     expect((await call("POST", "auth/login", { email: "c@x.com", password: "password123" })).status).toBe(401);
+  });
+});
+
+describe("explain", () => {
+  it("returns warnings about stray text so the explanation is honest", async () => {
+    mode = "ok"; const r = await call("POST", "explain", { prompt: "SUCCESS CRITERIA: hello The user understands." }, A);
+    expect(r.status).toBe(200); expect(r.json.warnings).toEqual(["stray word hello"]); expect(r.json.items).toHaveLength(1);
   });
 });
