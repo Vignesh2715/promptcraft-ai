@@ -124,4 +124,27 @@ describe("App", () => {
     await screen.findByLabelText("Generated prompt");
     expect(calls.find(c => c.key === "POST /api/generate")!.body.extras).toContain("ask_clarifying_questions: yes");
   });
+  it("compares the original request with the crafted prompt and shows the verdict and scores", async () => {
+    await generated(); const s = { relevance: 4, completeness: 4, actionability: 4, accuracy: 4, clarity: 4 };
+    routes["POST /api/compare"] = () => ({ json: { model: "m", ms: 5000, winner: "crafted", reason: "More specific.", original: { output: "plain", scores: { ...s, relevance: 2 }, total: 18 }, crafted: { output: "rich", scores: s, total: 20 } } });
+    fireEvent.click(screen.getByRole("button", { name: "Compare with my original request" }));
+    expect(await screen.findByText("The crafted prompt produced the better answer.")).toBeTruthy(); expect(screen.getByText("More specific.")).toBeTruthy(); expect(screen.getByText("Total (out of 25)")).toBeTruthy();
+    expect(calls.find(c => c.key === "POST /api/compare")!.body.original).toBe("Teach me Python");
+  });
+  it("sends thumbs-down feedback with a comment", async () => {
+    await generated(); routes["POST /api/feedback"] = () => ({ status: 201, json: { id: "f1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Thumbs down" }));
+    fireEvent.change(screen.getByLabelText("Feedback comment"), { target: { value: "too long" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+    expect(await screen.findByText("Thanks for the feedback!")).toBeTruthy();
+    const b = calls.find(c => c.key === "POST /api/feedback")!.body; expect(b.rating).toBe(-1); expect(b.comment).toBe("too long"); expect(b.prompt).toBe("You are a tutor.");
+  });
+  it("saves a prompt as a template, turning [PASTE ...] slots into {{blanks}}", async () => {
+    signedIn(); routes["POST /api/generate"] = () => ({ json: gen({ prompt: "ROLE: dev\nINPUT: [PASTE YOUR CODE HERE]" }) });
+    render(<App />); await screen.findByText(/Sign out/); await build("Debug my app"); await screen.findByLabelText("Generated prompt");
+    routes["POST /api/templates"] = () => ({ status: 201, json: { id: "t1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save as template" })); fireEvent.click(screen.getByRole("button", { name: "Save template" }));
+    expect(await screen.findByText(/Template saved/)).toBeTruthy();
+    expect(calls.find(c => c.key === "POST /api/templates")!.body.templateContent).toContain("{{code}}");
+  });
 });

@@ -1,16 +1,18 @@
 // Integration tests: real Express app + real Postgres engine (PGlite in memory) + a tiny fake AI provider.
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { CRITERIA } from "../src/ai/pipeline";
 
-let mode: "ok" | "missing" | "garbage" = "ok"; let buildCalls = 0;
+let mode: "ok" | "missing" | "garbage" = "ok"; let buildCalls = 0; let judge = { a1: 3, a2: 4 };
+const all = (n: number) => ({ relevance: n, completeness: n, actionability: n, accuracy: n, clarity: n });
 const analysis = { classification: { domain: "Programming", task: "Learn", skill_level: "Beginner", goal: "learn python", preferred_output: ["roadmap"] }, context: { background: "", constraints: [], preferences: [], tech_stack: [] } };
 const mock = http.createServer((q, s) => { let b = ""; q.on("data", d => b += d); q.on("end", () => {
   const sys: string = JSON.parse(b).system || ""; let t = "mock reply";
   if (mode === "garbage") t = "this is not json";
   else if (sys.includes("Analyze the user")) t = JSON.stringify({ ...analysis, missing: mode === "missing" ? [{ question: "Level?", options: ["Beginner", "Advanced"], importance: "critical" }] : [] });
   else if (sys.includes("high-quality reusable")) { buildCalls++; t = JSON.stringify({ prompt: "You are a tutor. Teach {{topic}} step by step.", sections: [{ label: "Role", why: "x" }], assumptions: ["none"] }); }
+  else if (sys.includes("impartial evaluator")) t = JSON.stringify({ answer_1: all(judge.a1), answer_2: all(judge.a2), reason: "r" });
   else if (sys.includes("Explain, for a beginner")) t = JSON.stringify({ items: [{ element: "Role", why: "x", customize: "y" }], warnings: ["stray word hello"] });
   else if (sys.includes("Evaluate the prompt")) t = JSON.stringify({ criteria: CRITERIA.map(name => ({ name, score: 3, note: "ok" })), strengths: [], weaknesses: [], missing: [], improvements: [] });
   s.setHeader("content-type", "application/json"); s.end(JSON.stringify({ content: [{ type: "text", text: t }] })); }); });
@@ -104,5 +106,44 @@ describe("explain", () => {
   it("returns warnings about stray text so the explanation is honest", async () => {
     mode = "ok"; const r = await call("POST", "explain", { prompt: "SUCCESS CRITERIA: hello The user understands." }, A);
     expect(r.status).toBe(200); expect(r.json.warnings).toEqual(["stray word hello"]); expect(r.json.items).toHaveLength(1);
+  });
+});
+
+describe("compare (original request vs crafted prompt)", () => {
+  const body = { original: "teach me python", prompt: "ROLE: tutor. GOAL: teach python." };
+  it("maps the blind judge's scores back to the right answer in either order", async () => {
+    mode = "ok"; judge = { a1: 3, a2: 4 }; const spy = vi.spyOn(Math, "random");
+    spy.mockReturnValue(0.9); // answer_1 = original, answer_2 = crafted
+    let r = await call("POST", "compare", body, A);
+    expect(r.status).toBe(200); expect(r.json.winner).toBe("crafted"); expect(r.json.crafted.total).toBe(20); expect(r.json.original.total).toBe(15);
+    spy.mockReturnValue(0.1); // answer_1 = crafted
+    r = await call("POST", "compare", body, A); expect(r.json.winner).toBe("original");
+    spy.mockRestore();
+  });
+  it("calls it a tie when totals are within one point, and rejects a too-short original", async () => {
+    judge = { a1: 3, a2: 3 }; expect((await call("POST", "compare", body, A)).json.winner).toBe("tie");
+    expect((await call("POST", "compare", { original: "hi", prompt: "x" }, A)).status).toBe(400);
+  });
+});
+
+describe("feedback", () => {
+  it("stores thumbs feedback and includes it in the data export", async () => {
+    const ok = await call("POST", "feedback", { rating: -1, comment: "too long", prompt: "ROLE: x", originalInput: "teach me", blueprint: "Learning" }, A);
+    expect(ok.status).toBe(201); expect((await call("GET", "auth/export", undefined, A)).json.feedback).toHaveLength(1);
+  });
+  it("rejects bad ratings and other people's prompts", async () => {
+    expect((await call("POST", "feedback", { rating: 5, prompt: "x" }, A)).status).toBe(400);
+    const p = await call("POST", "prompts", { title: "t", content: "c" }, A);
+    expect((await call("POST", "feedback", { rating: 1, prompt: "c", promptId: p.json.id }, B)).status).toBe(404);
+    expect((await call("POST", "feedback", { rating: 1, prompt: "c", promptId: p.json.id }, A)).status).toBe(201);
+  });
+});
+
+describe("templates", () => {
+  it("extracts {{variables}} and only lets the owner delete", async () => {
+    const t = await call("POST", "templates", { name: "Mine", templateContent: "Hi {{who}}, about {{what}} and {{who}}" }, A);
+    expect(t.status).toBe(201); expect(t.json.variables).toEqual(["who", "what"]);
+    expect((await call("DELETE", `templates/${t.json.id}`, undefined, B)).status).toBe(404);
+    expect((await call("DELETE", `templates/${t.json.id}`, undefined, A)).status).toBe(200);
   });
 });

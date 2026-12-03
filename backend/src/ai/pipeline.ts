@@ -29,5 +29,5 @@ export async function generate(input: string, extras: string, skip: boolean) {
   if (c.needs) return { classification: a.classification, needs_clarification: true, questions: c.questions, assumptions: [], techniques: [], sections: [], prompt: "" };
   const strategy = selectStrategy(a);
   const built = await buildPrompt(input, a, strategy, extras);
-  return { classification: a.classification, needs_clarification: false, questions: [], assumptions: built.assumptions, techniques: strategy.techniques, sections: built.sections, prompt: built.prompt };
+  return { classification: a.classification, needs_clarification: false, questions: [], blueprint: built.blueprint, assumptions: built.assumptions, techniques: strategy.techniques, sections: built.sections, prompt: built.prompt };
 }

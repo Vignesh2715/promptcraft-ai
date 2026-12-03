@@ -6,10 +6,13 @@ import Templates from "./pages/Templates";
 import History from "./pages/History";
 import Settings from "./pages/Settings";
 import Landing from "./components/Landing";
+import Compare from "./components/Compare";
+import Feedback from "./components/Feedback";
+import SaveTemplate from "./components/SaveTemplate";
 import Versions from "./components/Versions";
 import Playground from "./components/Playground";
 
-type Gen = { classification: { domain: string; task: string; skill_level: string; goal: string; preferred_output: string[] }; needs_clarification: boolean;
+type Gen = { blueprint?: string; classification: { domain: string; task: string; skill_level: string; goal: string; preferred_output: string[] }; needs_clarification: boolean;
   questions: { question: string; options: string[] }[]; assumptions: string[]; techniques: { name: string; why: string }[]; sections: { label: string; why: string }[]; prompt: string };
 type Evalr = { overall: number; criteria: { name: string; score: number; note: string }[]; strengths: string[]; weaknesses: string[]; missing: string[]; improvements: string[] };
 
@@ -130,7 +133,7 @@ export default function App() {
         <button className="text-sm underline" onClick={() => generate(input, true)}>Skip, use sensible assumptions</button></div></section>}
       {res && !res.needs_clarification && <section className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-3 lg:col-span-2">
-          <div className="flex flex-wrap gap-2 text-xs">{[res.classification.domain, res.classification.task, res.classification.skill_level].map(t => <span key={t} className="rounded-full bg-indigo-100 px-2 py-1 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">{t}</span>)}</div>
+          <div className="flex flex-wrap gap-2 text-xs">{[res.classification.domain, res.classification.task, res.classification.skill_level, res.blueprint ? "Blueprint: " + res.blueprint : ""].filter(Boolean).map(t => <span key={t} className="rounded-full bg-indigo-100 px-2 py-1 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">{t}</span>)}</div>
           <textarea aria-label="Generated prompt" value={prompt} onChange={e => setPrompt(e.target.value)} rows={18} className="w-full rounded-xl border border-zinc-300 bg-transparent p-3 font-mono text-sm dark:border-zinc-700" />
           <div className="flex flex-wrap gap-2">
             <button className={primary} onClick={copy}>{copied ? "Copied!" : "Copy"}</button>
@@ -146,8 +149,11 @@ export default function App() {
             <button className={ghost} disabled={!!busy || ref.trim().length < 2} onClick={() => run("ref", async () => { const r = await api<{ prompt: string; change_summary: string }>("refine", { prompt, instruction: ref }); edit(r.prompt); addVersion(r.prompt, r.change_summary); setNote(r.change_summary); setRef(""); })}>{busy === "ref" ? "Refining..." : "Refine"}</button></div>
           {note && <p className="text-sm text-zinc-600 dark:text-zinc-400">Changed: {note}</p>}
           {exp && <div className="space-y-2 rounded-xl border border-zinc-300 p-3 text-sm dark:border-zinc-700"><b>Why this prompt is effective</b>{exp.warnings.length > 0 && <div className="rounded-lg bg-amber-100 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200"><b>Check these first:</b><ul className="list-disc pl-5">{exp.warnings.map(w => <li key={w}>{w}</li>)}</ul></div>}{exp.items.map(x => <p key={x.element}><b>{x.element}:</b> {x.why} <i className="text-zinc-500">Customize: {x.customize}</i></p>)}</div>}
+          <SaveTemplate prompt={prompt} defaultName={input.trim().slice(0, 60)} category={categoryFor(res.classification.domain)} />
+          <Feedback key={res.prompt} prompt={prompt} originalInput={input + confirmed} promptId={savedId} blueprint={res.blueprint} />
           <Versions versions={versions} onRestore={edit} onSave={() => addVersion(prompt, "Manual edit")} canSave={!!prompt && !versions.some(v => v.text === prompt)} />
           <Playground key={savedId ?? "new"} savedId={savedId} prompt={prompt} versionN={versions.find(v => v.text === prompt)?.n} onRefine={refineWith} busy={!!busy} />
+          <Compare original={input + confirmed} prompt={prompt} />
         </div>
         <aside className="space-y-4 text-sm">
           {prompt !== res.prompt && res.sections.length > 0 && <p className="rounded-lg bg-amber-100 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">These notes describe the originally generated version. Click "Explain why it works" for the current prompt.</p>}

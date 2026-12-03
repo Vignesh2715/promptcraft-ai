@@ -7,9 +7,11 @@ import cookieParser from "cookie-parser";
 import { authRouter, requireAuth } from "./routes/auth";
 import { libraryRouter, historyRouter } from "./routes/library";
 import { templatesRouter } from "./routes/templates";
+import { feedbackRouter } from "./routes/feedback";
 import { AIError, complete, modelName, aiConfigured } from "./ai/provider";
 import { generate, evaluate, refine } from "./ai/pipeline";
 import { explain } from "./ai/explain";
+import { compare } from "./ai/compare";
 
 const app = express();
 const webDist = fileURLToPath(new URL("../../frontend/dist", import.meta.url)); // the built website
@@ -43,6 +45,8 @@ app.post("/api/generate", requireAuth, limit(20), wrap(async r => { const b = Ge
 app.post("/api/evaluate", requireAuth, limit(20), wrap(async r => evaluate(Prompt.parse(r.body).prompt)));
 app.post("/api/refine", requireAuth, limit(20), wrap(async r => { const b = Ref.parse(r.body); return refine(b.prompt, b.instruction); }));
 app.post("/api/explain", requireAuth, limit(20), wrap(async r => explain(Prompt.parse(r.body).prompt)));
+const Cmp = z.object({ original: z.string().trim().min(3).max(4000), prompt: z.string().trim().min(1).max(12000) });
+app.post("/api/compare", requireAuth, limit(5), wrap(async r => { const b = Cmp.parse(r.body); return compare(b.original, b.prompt); })); // 3 AI calls, so a tighter limit
 const Test = z.object({ prompt: z.string().trim().min(1).max(12000), input: z.string().max(4000).default("") });
 // Really runs the prompt on the AI provider and reports model + time. Output is returned as plain text.
 app.post("/api/test", requireAuth, limit(20), wrap(async r => {
@@ -53,6 +57,7 @@ app.post("/api/test", requireAuth, limit(20), wrap(async r => {
 app.use("/api/auth", authRouter);
 app.use("/api/prompts", requireAuth, libraryRouter);
 app.use("/api/history", requireAuth, historyRouter);
+app.use("/api/feedback", requireAuth, limit(30), feedbackRouter);
 app.use("/api/templates", requireAuth, templatesRouter);
 app.get("/api/health", (_q, res) => res.json({ ok: true, aiConfigured: aiConfigured() }));
 

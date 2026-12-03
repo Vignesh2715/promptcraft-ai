@@ -62,3 +62,16 @@ export const promptTests = pgTable("prompt_tests", {
   responseTimeMs: integer("response_time_ms"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, t => [index("prompt_tests_prompt_idx").on(t.promptId, t.createdAt)]);
+
+// Thumbs up/down on a generated prompt. promptId is null when the prompt was never saved.
+export const promptFeedback = pgTable("prompt_feedback", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  promptId: uuid("prompt_id").references(() => prompts.id, { onDelete: "set null" }),
+  rating: integer("rating").notNull(), // 1 = thumbs up, -1 = thumbs down
+  comment: text("comment").notNull().default(""),
+  originalInput: text("original_input").notNull().default(""),
+  promptText: text("prompt_text").notNull(),
+  blueprint: text("blueprint").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, t => [index("prompt_feedback_user_idx").on(t.userId, t.createdAt)]);

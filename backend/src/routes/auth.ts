@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "../db";
-import { users, prompts, promptVersions, promptTests, promptTemplates } from "../db/schema";
+import { users, prompts, promptVersions, promptTests, promptTemplates, promptFeedback } from "../db/schema";
 import { h } from "../lib/shared";
 
 // The secret signs login cookies. Production must set JWT_SECRET (a long random string).
@@ -48,7 +48,8 @@ authRouter.get("/export", requireAuth, h(async (req, res) => {
   const versions = ids.length ? await db.select().from(promptVersions).where(inArray(promptVersions.promptId, ids)) : [];
   const tests = ids.length ? await db.select().from(promptTests).where(inArray(promptTests.promptId, ids)) : [];
   const templates = await db.select().from(promptTemplates).where(eq(promptTemplates.userId, userId));
-  res.setHeader("Content-Disposition", "attachment; filename=promptcraft-export.json"); res.json({ prompts: ps, versions, tests, templates });
+  const feedback = await db.select().from(promptFeedback).where(eq(promptFeedback.userId, userId));
+  res.setHeader("Content-Disposition", "attachment; filename=promptcraft-export.json"); res.json({ prompts: ps, versions, tests, templates, feedback });
 }));
 authRouter.delete("/me", requireAuth, h(async (req, res) => {
   await db.delete(users).where(eq(users.id, (req as any).userId)); res.clearCookie("token").json({ ok: true });
