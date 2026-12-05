@@ -33,6 +33,10 @@ describe("Gemini provider", () => {
   it("explains clearly when the provider stays overloaded (not a key problem)", async () => {
     status = 503; await expect(complete("s", "u")).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/overloaded/i) }); status = 200;
   });
+  it("retries once after a rate limit (429) and then succeeds", async () => {
+    process.env.AI_PROVIDER = "gemini"; process.env.GEMINI_API_KEY = "k"; statuses = [429];
+    expect(await complete("s", "u")).toBe("hello");
+  });
   it("explains a missing key", async () => {
     delete process.env.GEMINI_API_KEY; await expect(complete("s", "u")).rejects.toBeInstanceOf(AIError);
     await expect(complete("s", "u")).rejects.toMatchObject({ status: 503, message: expect.stringMatching(/GEMINI_API_KEY/) });

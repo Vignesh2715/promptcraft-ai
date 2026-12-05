@@ -12,7 +12,7 @@ import SaveTemplate from "./components/SaveTemplate";
 import Versions from "./components/Versions";
 import Playground from "./components/Playground";
 
-type Gen = { blueprint?: string; classification: { domain: string; task: string; skill_level: string; goal: string; preferred_output: string[] }; needs_clarification: boolean;
+type Gen = { polish?: { issues: string[]; skipped?: boolean }; blueprint?: string; classification: { domain: string; task: string; skill_level: string; goal: string; preferred_output: string[] }; needs_clarification: boolean;
   questions: { question: string; options: string[] }[]; assumptions: string[]; techniques: { name: string; why: string }[]; sections: { label: string; why: string }[]; prompt: string };
 type Evalr = { overall: number; criteria: { name: string; score: number; note: string }[]; strengths: string[]; weaknesses: string[]; missing: string[]; improvements: string[] };
 
@@ -23,6 +23,7 @@ async function api<T>(path: string, body: unknown): Promise<T> {
   if (!r.ok) throw new Error(d.error || "Request failed");
   return d as T;
 }
+const TECHS = ["Role prompting", "Contextual prompting", "Task decomposition", "Interaction rules", "Structured output", "Constraint-based prompting", "Verification"];
 const DOMAINS = ["Education", "Programming", "Career", "Business", "Content & creativity", "Research & analysis", "Productivity", "Other"];
 const STARTERS = ["Teach me Python from zero", "Help me debug my React app", "Explain an AI-generated full-stack project and its architecture", "Prepare me for a technical interview", "Create a marketing strategy for my small business", "Write a research prompt about renewable energy"];
 const btn = "rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50";
@@ -40,7 +41,8 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null); const [tab, setTab] = useState<"generator" | "library" | "templates" | "history" | "settings">("generator");
   const [savedId, setSavedId] = useState<string | null>(null); const [showAuth, setShowAuth] = useState(false);
   const [typed, setTyped] = useState<Record<string, string>>({}); const [picked, setPicked] = useState<Record<string, string>>({});
-  const [confirmed, setConfirmed] = useState(""); const [askFirst, setAskFirst] = useState(false);
+  const [confirmed, setConfirmed] = useState(""); const [askFirst, setAskFirst] = useState(false); const [material, setMaterial] = useState("");
+  const [techs, setTechs] = useState<string[]>([]); const [examplesOpt, setExamplesOpt] = useState("auto"); const [quality, setQuality] = useState("thorough");
   const [domain, setDomain] = useState(""); const [customDomain, setCustomDomain] = useState(""); const [saveMsg, setSaveMsg] = useState("");
   const [busy, setBusy] = useState("");
   useEffect(() => { req<User>("GET", "auth/me").then(setUser).catch(() => {}); }, []); // already signed in?
@@ -49,15 +51,16 @@ export default function App() {
   const run = async (name: string, fn: () => Promise<void>) => { setBusy(name); setErr(""); try { await fn(); } catch (e) { const m = (e as Error).message; setErr(m); if (m === "Please sign in.") { setUser(null); setShowAuth(true); } } finally { setBusy(""); } };
   const buildExtras = () => [domain ? `domain: ${domain === "Other" ? customDomain.trim() : domain}` : "", ...(advanced ? Object.entries(adv).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`) : []), ...(advanced && askFirst ? ["ask_clarifying_questions: yes"] : [])]
     .filter(l => l && !l.endsWith(": ")).join("\n");
+  const buildOptions = () => advanced ? { techniques: techs, examples: examplesOpt, quality } : undefined; // Advanced-mode choices
   const regenerate = () => run("gen", async () => {
-    const r = await api<Gen>("generate", { input: input + confirmed, extras: buildExtras(), skipClarification: true });
+    const r = await api<Gen>("generate", { input: input + confirmed, extras: buildExtras(), skipClarification: true, material, options: buildOptions() });
     if (!r.prompt) throw new Error("No prompt was returned. Please retry.");
     setRes(r); edit(r.prompt); addVersion(r.prompt, "Regenerated"); setNote("Regenerated from your original request.");
   });
   const generate = (text = input, skip = false, answers = confirmed) => run("gen", async () => {
     if (!user) { setShowAuth(true); throw new Error("Please sign in to build prompts."); }
     const extras = buildExtras();
-    const r = await api<Gen>("generate", { input: text + answers, extras, skipClarification: skip });
+    const r = await api<Gen>("generate", { input: text + answers, extras, skipClarification: skip, material, options: buildOptions() });
     setRes(r); setPrompt(r.prompt); setHist([]); setEv(null); setNote(""); setExp(null); setSavedId(null); setVersions(r.prompt ? [{ n: 1, text: r.prompt, note: "Generated" }] : []);
   });
   const edit = (p: string) => { setHist(h => [...h, prompt]); setPrompt(p); setEv(null); };
@@ -120,7 +123,14 @@ export default function App() {
         <div className="flex flex-wrap gap-2">{STARTERS.map(s => <button key={s} className="rounded-full border border-zinc-300 px-3 py-1 text-xs hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800" onClick={() => setInput(s)}>{s}</button>)}</div>
         {advanced && <div className="grid gap-2 sm:grid-cols-3">
           <label className="flex items-center gap-2 text-sm sm:col-span-3"><input type="checkbox" checked={askFirst} onChange={e => setAskFirst(e.target.checked)} />Ask me clarifying questions before building the prompt</label>
+          <div className="flex flex-wrap items-center gap-2 sm:col-span-3"><span className="text-xs text-zinc-500">Always use these techniques:</span>
+            {TECHS.map(n => <button key={n} aria-pressed={techs.includes(n)} className={"rounded-full border px-3 py-1 text-xs " + (techs.includes(n) ? "border-indigo-500 bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200" : "border-zinc-300 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800")} onClick={() => setTechs(techs.includes(n) ? techs.filter(x => x !== n) : [...techs, n])}>{n}</button>)}</div>
+          <select aria-label="Examples in the prompt" value={examplesOpt} onChange={e => setExamplesOpt(e.target.value)} className="rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700"><option value="auto">Examples: let PromptCraft decide</option><option value="yes">Examples: always include</option><option value="no">Examples: never include</option></select>
+          <select aria-label="Quality check" value={quality} onChange={e => setQuality(e.target.value)} className="rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700"><option value="thorough">Quality check: thorough (3 AI calls)</option><option value="fast">Quality check: fast (2 AI calls)</option></select>
           <select aria-label="Interaction style" value={adv.interaction} onChange={e => setAdv({ ...adv, interaction: e.target.value })} className="rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700"><option value="">Prompt's interaction style: let PromptCraft decide</option><option value="teach step by step and wait for my reply">In the prompt: teach step by step</option><option value="answer completely in one response">In the prompt: one complete answer</option><option value="ask me questions before answering">In the prompt: AI asks me questions first</option></select>{(["persona", "audience", "constraints", "format", "success_criteria"] as const).map(k => <input key={k} placeholder={k.replace("_", " ")} value={adv[k]} onChange={e => setAdv({ ...adv, [k]: e.target.value })} className="rounded-lg border border-zinc-300 bg-transparent p-2 text-sm dark:border-zinc-700" />)}</div>}
+        <details className="rounded-lg border border-zinc-300 p-2 text-sm dark:border-zinc-700"><summary className="cursor-pointer">Add your own material (optional): a document, code or data for the AI to work on</summary>
+          <textarea aria-label="Your material" rows={6} maxLength={7000} value={material} onChange={e => setMaterial(e.target.value)} placeholder="Paste text here. It is added to the prompt exactly as you wrote it, marked as data, and never rewritten by the AI." className="mt-2 w-full rounded-lg border border-zinc-300 bg-transparent p-2 font-mono text-xs dark:border-zinc-700" />
+          <p className="text-xs text-zinc-500">{material.length} / 7000 characters. For longer text, paste only the part the AI needs.</p></details>
         <button className={primary} disabled={!!busy || input.trim().length < 3} onClick={() => { setConfirmed(""); setPicked({}); setTyped({}); generate(input, false, ""); }}>{busy === "gen" ? "Crafting your prompt..." : "Build my prompt"}</button>
       </section>
       {err && <div role="alert" className="rounded-lg border border-red-400 bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200">{err}</div>}
@@ -153,13 +163,14 @@ export default function App() {
           <Feedback key={res.prompt} prompt={prompt} originalInput={input + confirmed} promptId={savedId} blueprint={res.blueprint} />
           <Versions versions={versions} onRestore={edit} onSave={() => addVersion(prompt, "Manual edit")} canSave={!!prompt && !versions.some(v => v.text === prompt)} />
           <Playground key={savedId ?? "new"} savedId={savedId} prompt={prompt} versionN={versions.find(v => v.text === prompt)?.n} onRefine={refineWith} busy={!!busy} />
-          <Compare original={input + confirmed} prompt={prompt} />
+          <Compare original={input + confirmed} prompt={prompt} material={material} />
         </div>
         <aside className="space-y-4 text-sm">
           {prompt !== res.prompt && res.sections.length > 0 && <p className="rounded-lg bg-amber-100 p-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">These notes describe the originally generated version. Click "Explain why it works" for the current prompt.</p>}
           <div><b>Why this prompt works</b>{res.sections.map(s => <p key={s.label} className="mt-1"><b>{s.label}:</b> {s.why}</p>)}</div>
           <div><b>Techniques used</b>{res.techniques.map(t => <p key={t.name} className="mt-1"><b>{t.name}:</b> {t.why}</p>)}</div>
           {res.assumptions.length > 0 && <div><b>Assumptions made</b><ul className="list-disc pl-5">{res.assumptions.map(a => <li key={a}>{a}</li>)}</ul></div>}
+          {res.polish && !res.polish.skipped && <div><b>Quality check</b>{res.polish.issues.length > 0 ? <><p>Fixed before showing you:</p><ul className="list-disc pl-5">{res.polish.issues.map(i => <li key={i}>{i}</li>)}</ul></> : <p>Passed with no changes needed.</p>}</div>}
           {ev && <div className="rounded-xl border border-zinc-300 p-3 dark:border-zinc-700"><b>Quality estimate: {ev.overall}/100</b>
             <p className="text-xs text-zinc-500">Rubric 0-4 per criterion. An estimate of prompt quality, not a guarantee of AI output accuracy.</p>
             {ev.criteria.map(c => <p key={c.name} title={c.note}>{c.name}: {c.score}/4</p>)}

@@ -29,8 +29,22 @@ describe("selectStrategy", () => {
 });
 
 describe("decideClarification", () => {
-  const critical = { ...base, missing: [{ question: "Level?", options: ["a", "b"], importance: "critical" as const }, { question: "B?", options: [], importance: "critical" as const }, { question: "C?", options: [], importance: "critical" as const }] };
-  it("asks at most 2 questions", () => expect(decideClarification(critical, false).questions).toHaveLength(2));
+  const critical = { ...base, missing: [{ question: "Level?", options: ["a", "b"], importance: "critical" as const }, { question: "B?", options: [], importance: "critical" as const }, { question: "C?", options: [], importance: "critical" as const }, { question: "D?", options: [], importance: "critical" as const }] };
+  it("asks at most 3 questions", () => expect(decideClarification(critical, false).questions).toHaveLength(3));
   it("does not ask when the user skips", () => expect(decideClarification(critical, true).needs).toBe(false));
   it("ignores optional gaps", () => expect(decideClarification({ ...base, missing: [{ question: "x", options: [], importance: "optional" }] }, false).needs).toBe(false));
+});
+
+describe("selectStrategy with the user's options", () => {
+  const email = { ...base, classification: { ...base.classification, task: "Draft an email", goal: "write a refund email" } };
+  it("adds techniques the user picked and says so", () => {
+    const auto = selectStrategy(email).techniques.map(x => x.name); expect(auto).not.toContain("Constraint-based prompting"); // not picked automatically
+    const v = selectStrategy(email, { techniques: ["Constraint-based prompting"], examples: "auto", quality: "thorough" }).techniques.find(x => x.name === "Constraint-based prompting");
+    expect(v?.why).toMatch(/You chose/);
+  });
+  it("honours always-include and never-include examples", () => {
+    const yes = selectStrategy(base, { techniques: [], examples: "yes", quality: "thorough" }); const no = selectStrategy(email, { techniques: [], examples: "no", quality: "thorough" });
+    expect(yes.useExamples).toBe(true); expect(yes.techniques.map(t => t.name)).toContain("Few-shot prompting"); expect(yes.techniques.map(t => t.name)).not.toContain("Zero-shot prompting");
+    expect(no.useExamples).toBe(false); expect(no.techniques.map(t => t.name)).toContain("Zero-shot prompting"); expect(no.techniques.map(t => t.name)).not.toContain("Few-shot prompting");
+  });
 });

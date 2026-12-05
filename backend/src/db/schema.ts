@@ -75,3 +75,16 @@ export const promptFeedback = pgTable("prompt_feedback", {
   blueprint: text("blueprint").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, t => [index("prompt_feedback_user_idx").on(t.userId, t.createdAt)]);
+
+// One row per successful AI call, so each user can see how much AI they used.
+export const aiUsage = pgTable("ai_usage", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  route: text("route").notNull().default(""),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  inputTokens: integer("input_tokens").notNull().default(0),
+  outputTokens: integer("output_tokens").notNull().default(0),
+  durationMs: integer("duration_ms").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, t => [index("ai_usage_user_idx").on(t.userId, t.createdAt)]);

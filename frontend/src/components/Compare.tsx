@@ -6,11 +6,11 @@ type Result = { model: string; ms: number; winner: "crafted" | "original" | "tie
 const CRITERIA = ["relevance", "completeness", "actionability", "accuracy", "clarity"];
 const VERDICT = { crafted: "The crafted prompt produced the better answer.", original: "Your original request produced the better answer.", tie: "Both answers were about equally good." };
 
-export default function Compare({ original, prompt }: { original: string; prompt: string }) {
+export default function Compare({ original, prompt, material = "" }: { original: string; prompt: string; material?: string }) {
   const [res, setRes] = useState<Result | null>(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
   const run = async () => {
     setBusy(true); setErr("");
-    try { setRes(await req<Result>("POST", "compare", { original, prompt })); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    try { setRes(await req<Result>("POST", "compare", { original, prompt, material })); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   const ok = original.trim().length >= 3 && prompt.trim().length > 0;
   return (<div className="space-y-3 rounded-xl border border-zinc-300 p-3 text-sm dark:border-zinc-700">

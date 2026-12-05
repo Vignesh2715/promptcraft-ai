@@ -26,7 +26,9 @@ const BLUEPRINTS = {
     "OUTPUT FORMAT: file tree, complete code per file, how to run it, and tests. ACCEPTANCE CRITERIA must be testable. Cover edge cases, error handling and security basics. Forbid invented libraries or APIs."] },
   career: { name: "Career", sections: ["ROLE", "GOAL", "CONTEXT", "INPUT", "INSTRUCTIONS", "OUTPUT FORMAT", "SUCCESS CRITERIA"], rules: [
     "INPUT must have slots for the user's real background and, if relevant, the job description.",
-    "Be specific and quantified; never invent experience, employers or numbers. For interviews, ask one question at a time and give feedback with a stronger sample answer."] },
+    "Use the stated target role, level, tech stack, timeline and weak areas. Where one is not stated, add an INPUT slot such as [YOUR TARGET ROLE AND LEVEL], [YOUR TECH STACK], [TIME UNTIL THE INTERVIEW] or [YOUR WEAKEST AREAS] instead of guessing.",
+    "For interview prep, the roadmap, the practice questions and the success criteria must cover exactly the same areas (include databases for backend or full-stack roles). Give a plan that fits the stated timeline, then practice questions with model answers that explain trade-offs, and a live-coding strategy.",
+    "Never invent experience, employers or numbers. Keep depth controlled: for example 3 questions per area, concise code, trade-offs over buzzwords."] },
   business: { name: "Business strategy", sections: ["ROLE", "GOAL", "CONTEXT", "INSTRUCTIONS", "OUTPUT FORMAT", "SUCCESS CRITERIA"], rules: [
     "CONTEXT: the business, audience, budget and timeline (state sensible assumptions if unknown).",
     "INSTRUCTIONS: analyse the situation first, then give a prioritised plan with actions, owners or channels, expected results and how to measure them, plus the top risks.",

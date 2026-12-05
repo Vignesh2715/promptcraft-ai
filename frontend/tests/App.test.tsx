@@ -147,4 +147,34 @@ describe("App", () => {
     expect(await screen.findByText(/Template saved/)).toBeTruthy();
     expect(calls.find(c => c.key === "POST /api/templates")!.body.templateContent).toContain("{{code}}");
   });
+  it("shows what the quality check fixed", async () => {
+    signedIn(); routes["POST /api/generate"] = () => ({ json: gen({ polish: { issues: ["Made the lists consistent"] } }) });
+    render(<App />); await screen.findByText(/Sign out/); await build("Prepare me for a technical interview");
+    expect(await screen.findByText("Made the lists consistent")).toBeTruthy(); expect(screen.getByText("Quality check")).toBeTruthy();
+  });
+  it("sends your own material with the request", async () => {
+    signedIn(); routes["POST /api/generate"] = () => ({ json: gen() }); render(<App />); await screen.findByText(/Sign out/);
+    fireEvent.change(screen.getByLabelText("Your material"), { target: { value: "my document text" } }); await build("Summarise my document");
+    await screen.findByLabelText("Generated prompt"); expect(calls.find(c => c.key === "POST /api/generate")!.body.material).toBe("my document text");
+  });
+  it("shows two test answers side by side when you select them", async () => {
+    await generated(); let n = 0; routes["POST /api/test"] = () => ({ json: { output: n++ === 0 ? "Answer one" : "Answer two", model: "m", ms: 1000 } });
+    fireEvent.click(screen.getByRole("button", { name: "Run test" })); await screen.findByText("Answer one");
+    fireEvent.click(screen.getByRole("button", { name: "Run test" })); await screen.findByText("Answer two");
+    const boxes = screen.getAllByLabelText("Select to compare"); expect(boxes).toHaveLength(2); boxes.forEach(b => fireEvent.click(b));
+    expect(await screen.findByText("Side-by-side answers")).toBeTruthy(); expect(screen.getAllByText("Answer one")).toHaveLength(2); expect(screen.getAllByText("Answer two")).toHaveLength(2);
+  });
+  it("sends the advanced technique, examples and quality choices", async () => {
+    signedIn(); routes["POST /api/generate"] = () => ({ json: gen() }); render(<App />); await screen.findByText(/Sign out/);
+    fireEvent.click(screen.getByLabelText("Advanced mode")); fireEvent.click(screen.getByRole("button", { name: "Verification" }));
+    fireEvent.change(screen.getByLabelText("Examples in the prompt"), { target: { value: "yes" } }); fireEvent.change(screen.getByLabelText("Quality check"), { target: { value: "fast" } });
+    await build(); await screen.findByLabelText("Generated prompt");
+    expect(calls.find(c => c.key === "POST /api/generate")!.body.options).toEqual({ techniques: ["Verification"], examples: "yes", quality: "fast" });
+  });
+  it("shows your AI usage in Settings", async () => {
+    signedIn(); const row = { calls: 3, inputTokens: 1200, outputTokens: 800, avgMs: 900 };
+    routes["GET /api/usage"] = () => ({ json: { last24h: row, allTime: { ...row, calls: 10 }, byRoute: [{ route: "/api/generate", calls: 3, tokens: 2000 }] } });
+    render(<App />); await screen.findByText(/Sign out/); fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(await screen.findByText("AI usage")).toBeTruthy(); expect(await screen.findByText(/Last 24 hours: 3 calls/)).toBeTruthy();
+  });
 });
